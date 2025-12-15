@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Earthquake Visualization - Centered on Algeria</title>
+
+<link rel="stylesheet" href="https://js.arcgis.com/3.46/esri/css/esri.css">
+<style>
+    html, body { height: 100%; width: 100%; margin: 0; padding: 0; }
+    #map { height: 100%; width: 100%; }
+
+    #customPopup {
+        display: none;
+        position: absolute;
+        z-index: 1000;
+        background: white;
+        border-radius: 8px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        min-width: 300px;
+        max-width: 450px;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        pointer-events: none;
+    }
+
+    #customPopup.visible { display: block; }
+
+    .popup-header {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        padding: 12px 16px;
+        border-radius: 8px 8px 0 0;
+        font-weight: 600;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .popup-close { cursor: pointer; font-size: 20px; opacity: 0.8; }
+    .popup-close:hover { opacity: 1; }
+
+    .popup-body { padding: 12px 16px; }
+    .popup-info-row { margin-bottom: 10px; display: flex; align-items: flex-start; }
+    .popup-label { font-weight: 600; color: #333; min-width: 100px; font-size: 14px; }
+    .popup-value { color: #555; flex: 1; font-size: 14px; line-height: 1.5; }
+    .magnitude-badge { display: inline-block; padding: 4px 10px; border-radius: 20px; font-weight: bold; font-size: 14px; }
+    .mag-low { background-color: #ffffb2; color: #666; }
+    .mag-medium { background-color: #fecc5c; color: #333; }
+    .mag-high { background-color: #fd8d3c; color: white; }
+    .mag-very-high { background-color: #f03b20; color: white; }
+    .mag-severe { background-color: #bd0026; color: white; }
+</style>
+
+<script src="https://d3js.org/d3.v3.min.js"></script>
+<script src="https://js.arcgis.com/3.46/"></script>
+
+<script>
+require([
+    "esri/map",
+    "esri/layers/FeatureLayer",
+    "esri/symbols/SimpleMarkerSymbol",
+    "esri/renderers/ClassBreaksRenderer",
+    "esri/Color",
+    "dojo/_base/array",
+    "dojo/dom",
+    "dojo/number",
+    "dojo/on",
+    "dojo/parser",
+    "dojo/ready"
+], function (
+    Map, FeatureLayer, SimpleMarkerSymbol, ClassBreaksRenderer, Color,
+    array, dom, number, on, parser, ready
+) {
+    parser.parse();
+
+    var map;
+
+    ready(function () {
+        map = new Map("map", {
+            basemap: "gray-vector",
+            center: [1.66, 28.03],  // Centered on Algeria (approx. geographic center)
+            zoom: 5                 // Adjusted zoom for better view of North Africa and surrounding areas
+        });
+        addEarthquakes();
+    });
+
+    function addEarthquakes() {
+        var defaultSymbol = new SimpleMarkerSymbol();
+        defaultSymbol.setSize(0);
+        defaultSymbol.setColor(new Color([0,0,0,0]));
+
+        var renderer = new ClassBreaksRenderer(defaultSymbol, "magnitude");
+
+        var sizes = [10, 16, 22, 30, 40];
+        var colors = ["#ffffb2", "#fecc5c", "#fd8d3c", "#f03b20", "#bd0026"];
+        var outlines = ["#cccc00", "#d49a6a", "#c26c2a", "#a92918", "#800020"];
+        var outlineWidths = [1, 1.5, 2, 2.5, 3];
+
+        renderer.addBreak(0, 1.8, new SimpleMarkerSymbol(SimpleMarkerSymbol.STYLE_CIRCLE, sizes[0],
+            new esri.symbol.SimpleLineSymbol().setWidth(outlineWidths[0]).setColor(new Color(outlines[0])),
+            new Color(colors[0])));
+        renderer.addBreak(1.8, 3.6, new SimpleMarkerSymbol(SimpleMarkerSymbol.STYLE_CIRCLE, sizes[1],
+            new esri.symbol.SimpleLineSymbol().setWidth(outlineWidths[1]).setColor(new Color(outlines[1])),
+            new Color(colors[1])));
+        renderer.addBreak(3.6, 5.4, new SimpleMarkerSymbol(SimpleMarkerSymbol.STYLE_CIRCLE, sizes[2],
+            new esri.symbol.SimpleLineSymbol().setWidth(outlineWidths[2]).setColor(new Color(outlines[2])),
+            new Color(colors[2])));
+        renderer.addBreak(5.4, 7.2, new SimpleMarkerSymbol(SimpleMarkerSymbol.STYLE_CIRCLE, sizes[3],
+            new esri.symbol.SimpleLineSymbol().setWidth(outlineWidths[3]).setColor(new Color(outlines[3])),
+            new Color(colors[3])));
+        renderer.addBreak(7.2, Infinity, new SimpleMarkerSymbol(SimpleMarkerSymbol.STYLE_CIRCLE, sizes[4],
+            new esri.symbol.SimpleLineSymbol().setWidth(outlineWidths[4]).setColor(new Color(outlines[4])),
+            new Color(colors[4])));
+
+        var earthquakes = new FeatureLayer("https://sampleserver6.arcgisonline.com/arcgis/rest/services/Earthquakes_Since1970/FeatureServer/0", {
+            mode: FeatureLayer.MODE_ONDEMAND,
+            outFields: ["*"]
+        });
+
+        earthquakes.setRenderer(renderer);
+
+        on(earthquakes, "mouse-over", function(evt) {
+            showCustomPopup(evt, evt.graphic.attributes);
+            map.setMapCursor("pointer");
+        });
+
+        on(earthquakes, "mouse-out", function() {
+            hideCustomPopup();
+            map.setMapCursor("default");
+        });
+
+        createCustomLegend();
+
+        map.addLayer(earthquakes);
+    }
+
+    function showCustomPopup(evt, attrs) {
+        var popup = dom.byId("customPopup");
+
+        var magnitude = attrs.magnitude != null ? number.format(attrs.magnitude, {places: 1}) : "Unknown";
+        var magClass = "mag-low";
+        if (magnitude !== "Unknown") {
+            var magNum = parseFloat(magnitude);
+            if (magNum >= 8) magClass = "mag-severe";
+            else if (magNum >= 7) magClass = "mag-very-high";
+            else if (magNum >= 6) magClass = "mag-high";
+            else if (magNum >= 5) magClass = "mag-medium";
+        }
+
+        var formattedDate = "Unknown";
+        if (attrs.date_) {
+            var date = new Date(attrs.date_);
+            if (!isNaN(date.getTime())) {
+                formattedDate = date.toLocaleString('en-US', {
+                    year: 'numeric', month: 'long', day: 'numeric',
+                    hour: '2-digit', minute: '2-digit', second: '2-digit'
+                });
+            }
+        }
+
+        var location = attrs.name || "Unknown location";
+        var depth = attrs.focal != null ? attrs.focal + " km" : "Unknown";
+
+        popup.innerHTML = `
+            <div class="popup-header">
+                <span>🌍 Earthquake Details</span>
+                <span class="popup-close" onclick="document.getElementById('customPopup').classList.remove('visible')">×</span>
+            </div>
+            <div class="popup-body">
+                <div class="popup-info-row"><span class="popup-label">Magnitude:</span><span class="popup-value"><span class="magnitude-badge ${magClass}">${magnitude}</span></span></div>
+                <div class="popup-info-row"><span class="popup-label">Location:</span><span class="popup-value">${location}</span></div>
+                <div class="popup-info-row"><span class="popup-label">Date & Time:</span><span class="popup-value">${formattedDate}</span></div>
+                <div class="popup-info-row"><span class="popup-label">Depth:</span><span class="popup-value">${depth}</span></div>
+            </div>
+        `;
+
+        popup.style.left = (evt.pageX + 15) + "px";
+        popup.style.top = (evt.pageY + 15) + "px";
+        popup.classList.add("visible");
+    }
+
+    function hideCustomPopup() {
+        dom.byId("customPopup").classList.remove("visible");
+    }
+
+    function createCustomLegend() {
+        var legend = dom.byId("legend");
+        var colors = ["#ffffb2", "#fecc5c", "#fd8d3c", "#f03b20", "#bd0026"];
+        var sizes = [10, 16, 22, 30, 40];
+        var ranges = ["0.0 – 1.8", "1.8 – 3.6", "3.6 – 5.4", "5.4 – 7.2", "7.2 – 9.0"];
+
+        var html = '<div style="padding:6px; text-align:center; font-weight:bold; border-bottom:1px solid #ccc; margin-bottom:5px;">Earthquakes<br/>by Magnitude</div>';
+
+        array.forEach(ranges, function (range, i) {
+            html += '<div style="display:flex; align-items:center; margin:8px 0;">' +
+                    '<svg width="50" height="50"><circle cx="25" cy="25" r="' + (sizes[i]/2) + '" fill="' + colors[i] + '" stroke="#666" stroke-width="1"/></svg>' +
+                    '<span style="margin-left:10px; font-size:14px;">' + range + '</span></div>';
+        });
+
+        html += '<div style="font-size:11px; color:#666; margin-top:10px; padding-top:8px; border-top:1px solid #eee;">Color Scheme: YlOrRd<br/>Hover markers for details</div>';
+        legend.innerHTML = html;
+    }
+});
+</script>
+</head>
+
+<body class="claro">
+<div id="map">
+    <!-- Custom Popup -->
+    <div id="customPopup"></div>
+
+    <!-- Custom Legend with perfect circles -->
+    <div style="position:absolute; right:20px; top:20px; z-index:100; padding:14px; border:2px solid #666; border-radius:8px; background:white; box-shadow:0 4px 12px rgba(0,0,0,0.2); font-family:sans-serif; font-size:14px;">
+        <div id="legend"></div>
+    </div>
+</div>
+</body>
+</html>
